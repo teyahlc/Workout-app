@@ -103,6 +103,14 @@ nav.tabs a.on span{filter:none;opacity:1}
 .set.done{border-color:var(--volt)}
 .set .sl{font-size:11px;font-weight:700;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;writing-mode:vertical-rl;transform:rotate(180deg);padding:0 2px}
 .set .step{width:38px;height:44px;border-radius:12px;background:var(--card);font-size:20px}
+.set{flex-wrap:wrap}
+.ctgo{width:100%;margin-top:6px;padding:10px;border-radius:12px;background:var(--volt);color:var(--volt-ink);font-weight:800;font-size:15px}
+.ctgo.again{background:var(--card);color:var(--mute);border:1px solid var(--line)}
+.set.run{border-color:var(--coral);background:color-mix(in srgb,var(--coral) 14%,var(--card2));min-height:96px}
+.ctv{flex:1;text-align:center;font-family:var(--display);font-weight:800;font-size:34px;line-height:1;font-variant-numeric:tabular-nums}
+.ctv small{display:block;font-size:12px;font-family:system-ui;font-weight:700;color:var(--mute);margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em}
+.tl{min-width:52px}
+.ressel{flex:1;padding:11px 12px}
 .rval{flex:1;min-width:0;text-align:center;font-family:var(--display);font-weight:800;font-size:26px;padding:6px 0;background:transparent;border:0}
 .rval::placeholder{color:var(--faint)}
 .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:7px 12px;font-size:14px;font-weight:700;margin-top:12px}
@@ -187,7 +195,7 @@ let D=null;               // all user data
 const S={mode:null,user:null,sb:null,dirty:false,saving:false,status:'saved',timer:null,rest:null,wake:null};
 
 function blank(){
-  return {v:1,updated:0,settings:{perWeek:3,weekStart:1,minutes:30,restSec:60,sound:true,rule:{allReps:8,allInc:1,anyReps:12,anyInc:2},badgeRoom:true},
+  return {v:1,updated:0,settings:{perWeek:3,weekStart:1,minutes:30,restSec:60,sound:true,rule:{allReps:8,allInc:1,anyReps:12,anyInc:2},trule:{start:30,step:15,max:60},badgeRoom:true},
     exercises:{},templates:[],sessions:[],active:null};
 }
 function addEx(d,name,type,weight=null){const id=uid();d.exercises[id]={id,name,type,weight,rule:null,notes:''};return id}
@@ -204,6 +212,7 @@ function seedPlan(d){
       {id:uid(),sets:2,ex:[E('Bent-over row','weight',null),E('Bicep curl','weight',null)]},
       {id:uid(),sets:2,ex:[E('Reverse fly','weight',null),E('Hammer curl','weight',null)]}]}
   ];
+  for(const ex of Object.values(d.exercises)) if(ex.name==='Plank') Object.assign(ex,{target:30,resType:'vest',vestBags:4,resLevel:0});
   return d;
 }
 function migrate(d){
@@ -211,21 +220,59 @@ function migrate(d){
   d=Object.assign(b,d||{});
   d.settings=Object.assign(blank().settings,d.settings||{});
   d.settings.rule=Object.assign(blank().settings.rule,d.settings.rule||{});
+  d.settings.trule=Object.assign(blank().settings.trule,d.settings.trule||{});
   d.exercises=d.exercises||{};d.templates=d.templates||[];d.sessions=d.sessions||[];
   return d;
 }
 
 /* ---------- domain logic ---------- */
 const ruleOf=ex=>Object.assign({},D.settings.rule,(ex&&ex.rule)||{});
-function qualifies(it,nSets,ex){
+const truleOf=ex=>Object.assign({},D.settings.trule,(ex&&ex.trule)||{});
+const fmtT=t=>t==null?'–':t>=90?mmss(t*1000):t+'s';
+function resLevels(ex){
+  if(!ex) return [];
+  if(ex.resType==='vest'){const n=Math.max(1,ex.vestBags||4);return ['No vest','Vest on its own',...Array.from({length:n},(_,i)=>`Vest + ${i+1} bag${i?'s':''}`)]}
+  if(ex.resType==='bands'){const n=Math.max(1,ex.bandCount||5);return ['No band',...Array.from({length:n},(_,i)=>`Band ${i+1}`)]}
+  return [];
+}
+const resLabel=(ex,l)=>{const L=resLevels(ex);return L.length?L[Math.min(l||0,L.length-1)]:''};
+const tLabel=(t,r)=>fmtT(t)+(r?' · '+r:'');
+function mkItem(ex,sets){
+  const it={exId:ex.id,name:ex.name,type:ex.type,weight:ex.type==='weight'?ex.weight:null,reps:Array(sets).fill(null)};
+  if(ex.type==='time'){it.target=ex.target??truleOf(ex).start;it.resType=ex.resType||'none';it.resLevel=ex.resLevel||0;it.resLabel=resLabel(ex,it.resLevel)}
+  return it;
+}
+function qualifies(it,nSets,ex){return it.type==='time'?qTime(it,nSets,ex):qWeight(it,nSets,ex)}
+function qWeight(it,nSets,ex){
   if(it.type!=='weight'||it.weight==null) return null;
   const r=ruleOf(ex), vals=it.reps.slice(0,nSets);
   const filled=vals.filter(v=>v!=null&&v!=='');
   let best=null;
   if(r.allReps>0&&filled.length===nSets&&nSets>0&&filled.every(v=>v>=r.allReps)) best={inc:+r.allInc,why:`every set hit ${r.allReps}`};
   if(r.anyReps>0&&filled.some(v=>v>=r.anyReps)&&(!best||+r.anyInc>best.inc)) best={inc:+r.anyInc,why:`a set hit ${r.anyReps}`};
-  return best&&best.inc>0?best:null;
+  if(!best||best.inc<=0) return null;
+  const to=Math.round((it.weight+best.inc)*100)/100;
+  return {...best,kind:'weight',to,fromL:fmtKg(it.weight)+' kg',toL:fmtKg(to)+' kg'};
 }
+function qTime(it,nSets,ex){
+  if(!it.target||nSets<1) return null;
+  const vals=it.reps.slice(0,nSets);if(vals.some(v=>v==null||v<it.target)) return null;
+  const r=truleOf(ex),lv=it.resLevel||0,L=resLevels(ex),why=`you held ${fmtT(it.target)} on every set`;
+  if(it.target<r.max){const toT=Math.min(r.max,it.target+r.step);return {kind:'time',why,toT,toR:lv,fromL:tLabel(it.target,it.resLabel),toL:tLabel(toT,it.resLabel)}}
+  if(L.length&&lv<L.length-1){const toR=lv+1,toT=it.target;return {kind:'time',why,res:true,toT,toR,fromL:tLabel(it.target,it.resLabel),toL:tLabel(toT,L[toR])}}
+  return null;
+}
+function nextTimeGoal(it,ex){
+  const r=truleOf(ex),lv=it.resLevel||0,L=resLevels(ex);
+  if(it.target<r.max) return fmtT(Math.min(r.max,it.target+r.step));
+  if(L.length&&lv<L.length-1) return L[lv+1];
+  return null;
+}
+function luRecord(it,q){const b={exId:it.exId,name:it.name,kind:q.kind,fromL:q.fromL,toL:q.toL};
+  return q.kind==='weight'?{...b,from:it.weight,to:q.to}:{...b,fromT:it.target,toT:q.toT,fromR:it.resLevel||0,toR:q.toR}}
+function applyLU(ex,q){if(!ex)return;if(q.kind==='weight')ex.weight=q.to;else{ex.target=q.toT;ex.resLevel=q.toR}}
+const luFrom=u=>u.fromL||fmtKg(u.from)+' kg', luTo=u=>u.toL||fmtKg(u.to)+' kg';
+function levelKey(it){return it.type==='weight'?'w'+it.weight:it.type==='time'?'t'+it.target+'r'+(it.resLevel||0):'x'}
 function repsToGo(it,nSets,ex){
   const r=ruleOf(ex);let n=0;
   for(let k=0;k<nSets;k++){const v=it.reps[k];n+=Math.max(0,r.allReps-(v==null?0:v))}
@@ -240,10 +287,10 @@ function lastEntry(exId,excludeId){
   for(let i=ss.length-1;i>=0;i--){if(ss[i].id===excludeId)continue;for(const [b,it] of entries(ss[i])) if(it.exId===exId) return {it,b,s:ss[i]}}
   return null;
 }
-function sessionsAtWeight(exId,w,excludeId){
+function sessionsAtLevel(exId,key,excludeId){
   const ss=finished();let n=0;
   for(let i=ss.length-1;i>=0;i--){if(ss[i].id===excludeId)continue;let hit=null;for(const [,it] of entries(ss[i])) if(it.exId===exId) hit=it;
-    if(!hit)continue; if(hit.weight===w) n++; else break;}
+    if(!hit)continue; if(levelKey(hit)===key) n++; else break;}
   return n;
 }
 function weekStart(d){const x=new Date(d);x.setHours(0,0,0,0);const diff=(x.getDay()-D.settings.weekStart+7)%7;x.setDate(x.getDate()-diff);return x}
@@ -268,7 +315,7 @@ function nextTemplate(){
 const BADGES=[
   {id:'first',e:'🌱',n:'First rep',d:'Finish your first workout'},
   {id:'week',e:'🎯',n:'Goal getter',d:'Hit your weekly goal'},
-  {id:'up1',e:'📈',n:'Level up',d:'Move up a weight'},
+  {id:'up1',e:'📈',n:'Level up',d:'Level up an exercise'},
   {id:'big',e:'🚀',n:'Big jump',d:'Move up 2 kg or more in one go'},
   {id:'full',e:'✅',n:'No sets skipped',d:'Log every set in a workout'},
   {id:'clock',e:'⏱️',n:'On the clock',d:'Every set done within your workout time'},
@@ -292,7 +339,7 @@ function achievements(){
     count++;vol+=volumeOf(s);const lu=(s.levelUps||[]);ups+=lu.length;const d=s.end;
     give('first',d);if(count>=10)give('w10',d);if(count>=25)give('w25',d);if(count>=50)give('w50',d);if(count>=100)give('w100',d);
     if(vol>=1000)give('vol1k',d);if(vol>=10000)give('vol10k',d);if(vol>=100000)give('vol100k',d);
-    if(ups>=1)give('up1',d);if(ups>=10)give('up10',d);if(lu.some(u=>u.to-u.from>=2))give('big',d);
+    if(ups>=1)give('up1',d);if(ups>=10)give('up10',d);if(lu.some(u=>(u.kind||'weight')==='weight'&&u.to-u.from>=2))give('big',d);
     const h=new Date(s.start).getHours();if(h<7)give('early',d);if(h>=21)give('late',d);
     const [n,tot]=setsDone(s);if(tot>0&&n===tot){give('full',d);if((new Date(s.end)-new Date(s.start))/6e4<=D.settings.minutes)give('clock',d)}
     const k=wkKey(s.start);wc[k]=(wc[k]||0)+1;
@@ -434,14 +481,14 @@ function sampleData(){
       if(day>new Date()||(w===6&&off===4)) continue;
       const t=d.templates[ti++%d.templates.length];
       const s={id:uid(),templateId:t.id,name:t.name,emoji:t.emoji,start:day.toISOString(),note:'',levelUps:[],blocks:[]};
-      for(const b of t.blocks){const items=b.ex.map(id=>{const ex=d.exercises[id];
-        const base=prog[id];const reps=[];for(let k=0;k<b.sets;k++) reps.push(ex.type==='time'?30+w*5:Math.max(3,base-k+Math.round(rnd()*1.2)));
+      for(const b of t.blocks){const items=b.ex.map(id=>{const ex=d.exercises[id];const it=mkItem(ex,b.sets);const base=prog[id];
+        for(let k=0;k<b.sets;k++) it.reps[k]=ex.type==='time'?(rnd()>.35?it.target:Math.max(5,it.target-5-Math.round(rnd()*5))):Math.max(3,base-k+Math.round(rnd()*1.2));
         prog[id]+=rnd()>.35?1:0;
-        return {exId:id,name:ex.name,type:ex.type,weight:ex.weight,reps}});
+        return it});
         s.blocks.push({id:b.id,sets:b.sets,items})}
       s.end=new Date(day.getTime()+(26+Math.round(rnd()*8))*6e4).toISOString();
       for(const [b,it] of entries(s)){const q=qualifies(it,b.sets,d.exercises[it.exId]);
-        if(q){const to=it.weight+q.inc;s.levelUps.push({exId:it.exId,name:it.name,from:it.weight,to});d.exercises[it.exId].weight=to;prog[it.exId]=5}}
+        if(q){s.levelUps.push(luRecord(it,q));applyLU(d.exercises[it.exId],q);prog[it.exId]=5}}
       d.sessions.push(s);
     }
   }
@@ -514,8 +561,8 @@ function viewHome(){
   const ups=finished().flatMap(s=>(s.levelUps||[]).map(u=>({...u,date:s.end}))).slice(-4).reverse();
   const lvl=`<div class="card"><div class="row"><div class="grow"><div class="lbl">Level ${lv.L}</div><h3 style="font-size:22px">${esc(lv.title)}</h3></div>
      <span class="chip">⭐ ${fmtNum(A.xp)} XP</span></div><div class="xpbar"><i style="width:${Math.round(lv.cur/lv.need*100)}%"></i></div>
-     <p class="faint small" style="margin:8px 0 0">${fmtNum(lv.need-lv.cur)} XP to level ${lv.L+1} · workouts +100, weight jumps +50, weekly goal +100</p></div>`;
-  const upsH=ups.length?`<div class="card"><div class="lbl">Recent weight jumps</div><div class="list">${ups.map(u=>`<div class="li"><div class="em">📈</div><div class="grow"><b>${esc(u.name)}</b><div class="muted small">${fmtD(u.date)}</div></div><span class="up">${fmtKg(u.from)} → ${fmtKg(u.to)} kg</span></div>`).join('')}</div></div>`:'';
+     <p class="faint small" style="margin:8px 0 0">${fmtNum(lv.need-lv.cur)} XP to level ${lv.L+1} · workouts +100, level-ups +50, weekly goal +100</p></div>`;
+  const upsH=ups.length?`<div class="card"><div class="lbl">Recent level-ups</div><div class="list">${ups.map(u=>`<div class="li"><div class="em">📈</div><div class="grow"><b>${esc(u.name)}</b><div class="muted small">${fmtD(u.date)}</div></div><span class="up">${esc(luFrom(u))} → ${esc(luTo(u))}</span></div>`).join('')}</div></div>`:'';
   return topbar()+`<p class="muted" style="margin:-8px 0 14px">${hello()}! ${S.mode==='demo'?'You\'re looking at sample data.':''}</p>`+main+hero+lvl+upsH+
     (S.mode==='demo'?`<button class="btn ghost" style="width:100%" data-act="leaveDemo">Leave sample data</button>`:'');
 }
@@ -524,8 +571,7 @@ function viewHome(){
 function startWorkout(tid){
   const t=D.templates.find(x=>x.id===tid);if(!t) return;
   D.active={id:uid(),templateId:t.id,name:t.name,emoji:t.emoji,start:new Date().toISOString(),note:'',levelUps:[],
-    blocks:t.blocks.filter(b=>b.ex.length).map(b=>({id:b.id,sets:b.sets,items:b.ex.filter(id=>D.exercises[id]).map(id=>{const ex=D.exercises[id];
-      return {exId:id,name:ex.name,type:ex.type,weight:ex.type==='weight'?ex.weight:null,reps:Array(b.sets).fill(null)}})}))};
+    blocks:t.blocks.filter(b=>b.ex.length).map(b=>({id:b.id,sets:b.sets,items:b.ex.filter(id=>D.exercises[id]).map(id=>mkItem(D.exercises[id],b.sets))}))};
   save();location.hash='#session';
 }
 function curSess(){const R=route();return R.v==='session'?D.active:D.sessions.find(s=>s.id===R.id)}
@@ -546,27 +592,39 @@ function viewSession(s,live){
      <button class="btn danger" style="width:100%" data-act="discard">Discard this workout</button>`
     :`<div class="field"><label>Notes</label><textarea id="snote">${esc(s.note)}</textarea></div>
      <div class="field"><label>Date</label><input type="date" id="sdate" value="${new Date(s.start).toLocaleDateString('en-CA')}"></div>
-     ${(s.levelUps||[]).length?`<div class="card"><div class="lbl">Weight jumps from this workout</div>${s.levelUps.map(u=>`<div>📈 ${esc(u.name)}: <span class="up">${fmtKg(u.from)} → ${fmtKg(u.to)} kg</span></div>`).join('')}</div>`:''}
+     ${(s.levelUps||[]).length?`<div class="card"><div class="lbl">Level-ups from this workout</div>${s.levelUps.map(u=>`<div>📈 ${esc(u.name)}: <span class="up">${esc(luFrom(u))} → ${esc(luTo(u))}</span></div>`).join('')}</div>`:''}
      <button class="btn danger" style="width:100%" data-act="delsess">Delete this workout</button>`;
   return head+blocks+foot;
 }
 function exRow(s,b,bi,it,ii,live){
   const ex=D.exercises[it.exId],last=lastEntry(it.exId,s.id);
-  const unit=it.type==='time'?'s':'';
+  const isT=it.type==='time',unit=isT?'s':'';
+  if(isT&&it.target==null){it.target=ex&&ex.target||truleOf(ex).start;it.resLevel=it.resLevel||0}
   let w='';
   if(it.type==='weight'){
-    const at=live&&it.weight!=null?sessionsAtWeight(it.exId,it.weight,s.id)+1:null;
+    const at=live&&it.weight!=null?sessionsAtLevel(it.exId,levelKey(it),s.id)+1:null;
     w=`<div class="wctl"><button class="step" data-act="wm" data-b="${bi}" data-i="${ii}">−</button>
       <input class="wval" inputmode="decimal" type="number" step="0.5" data-inp="w" data-b="${bi}" data-i="${ii}" value="${it.weight??''}" placeholder="kg">
       <button class="step" data-act="wp" data-b="${bi}" data-i="${ii}">+</button><span class="unit">kg</span>
       ${at?`<span class="chip" style="margin-left:auto" title="Sessions at this weight">${ordinal(at)} go at ${fmtKg(it.weight)}</span>`:''}</div>`;
   }
-  const lastTxt=last?`Last time: ${last.it.type==='weight'?fmtKg(last.it.weight)+' kg · ':''}${last.it.reps.map(r=>r==null?'–':r+unit).join(' · ')}`:'First time doing this one';
-  const sets=Array.from({length:b.sets},(_,k)=>{const v=it.reps[k];
-    return `<div class="set ${v!=null?'done':''}"><span class="sl">${b.items.length>1?'Rnd':'Set'} ${k+1}</span>
+  if(isT){
+    const at=live?sessionsAtLevel(it.exId,levelKey(it),s.id)+1:null,L=resLevels(ex);
+    w=`<div class="wctl"><span class="small muted tl">Target</span><button class="step" data-act="tm" data-b="${bi}" data-i="${ii}">−</button>
+      <input class="wval" inputmode="numeric" type="number" data-inp="t" data-b="${bi}" data-i="${ii}" value="${it.target}">
+      <button class="step" data-act="tp" data-b="${bi}" data-i="${ii}">+</button><span class="unit">s</span>
+      ${at?`<span class="chip" style="margin-left:auto" title="Sessions at this level">${ordinal(at)} go</span>`:''}</div>
+      ${L.length?`<div class="wctl"><span class="small muted tl">${it.resType==='bands'?'Band':'Vest'}</span><select class="ressel" data-inp="res" data-b="${bi}" data-i="${ii}">${L.map((l,i)=>`<option value="${i}" ${i===(it.resLevel||0)?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`:''}`;
+  }
+  const lastTxt=last?`Last time: ${last.it.type==='weight'?fmtKg(last.it.weight)+' kg · ':''}${last.it.type==='time'&&last.it.target?esc(tLabel(last.it.target,last.it.resLabel))+' · ':''}${last.it.reps.map(r=>r==null?'–':r+unit).join(' · ')}`:'First time doing this one';
+  const sets=Array.from({length:b.sets},(_,k)=>{const v=it.reps[k],lbl=`<span class="sl">${b.items.length>1?'Rnd':'Set'} ${k+1}</span>`;
+    if(live&&isT&&S.ct&&S.ct.b===bi&&S.ct.i===ii&&S.ct.k===k)
+      return `<div class="set run">${lbl}<div class="ctv" id="ctv">${ctText()}</div><button class="btn sm" data-act="ctstop">■ Stop</button></div>`;
+    return `<div class="set ${v!=null?'done':''}">${lbl}
       <button class="step" data-act="rm" data-b="${bi}" data-i="${ii}" data-k="${k}">−</button>
       <input class="rval" type="number" inputmode="numeric" data-inp="r" data-b="${bi}" data-i="${ii}" data-k="${k}" value="${v??''}" placeholder="${last&&last.it.reps[k]!=null?last.it.reps[k]:'–'}">
-      <button class="step" data-act="rp" data-b="${bi}" data-i="${ii}" data-k="${k}">+</button></div>`}).join('');
+      <button class="step" data-act="rp" data-b="${bi}" data-i="${ii}" data-k="${k}">+</button>
+      ${live&&isT?`<button class="ctgo ${v!=null?'again':''}" data-act="ctgo" data-b="${bi}" data-i="${ii}" data-k="${k}">▶ ${v!=null?'Redo':'Start'} ${fmtT(it.target)}</button>`:''}</div>`}).join('');
   let status='';
   if(it.type==='weight'){
     const q=qualifies(it,b.sets,ex),r=ruleOf(ex);
@@ -575,15 +633,48 @@ function exRow(s,b,bi,it,ii,live){
     else if(it.reps.slice(0,b.sets).every(v=>v==null))status=`<span class="pill hint">🎯 Hit ${r.allReps} on every set for +${fmtKg(r.allInc)} kg${r.anyReps>0?` · or ${r.anyReps} in a set for +${fmtKg(r.anyInc)}`:''}</span>`;
     else{const go=repsToGo(it,b.sets,ex);status=`<span class="pill hint">🎯 ${go} rep${go!==1?'s':''} to go for +${fmtKg(r.allInc)} kg${r.anyReps>0?` · or ${r.anyReps} in a set for +${fmtKg(r.anyInc)}`:''}</span>`}
   }
-  const tl={weight:'',reps:'<span class="faint small"> · reps</span>',time:'<span class="faint small"> · seconds</span>'}[it.type];
+  if(isT){
+    const q=qualifies(it,b.sets,ex),ng=nextTimeGoal(it,ex);
+    if(q) status=`<span class="pill ready">🔥 Level-up ready: ${q.res?esc(resLevels(ex)[q.toR])+' at '+fmtT(q.toT):fmtT(q.toT)}</span>`;
+    else if(ng) status=`<span class="pill hint">🎯 Hold ${fmtT(it.target)} on every set to move up to ${esc(ng)}</span>`;
+    else status=`<span class="pill hint">${resLevels(ex).length?'🏆 Top level! Nice work':'💡 Add a vest or bands in Plan to keep levelling up'}</span>`;
+  }
+  const tl={weight:'',reps:'<span class="faint small"> · reps</span>',time:'<span class="faint small"> · timed</span>'}[it.type];
   return `<div class="ex"><div class="exname">${esc(it.name)}${tl}</div>${ex&&ex.notes?`<div class="small muted">📝 ${esc(ex.notes)}</div>`:''}
     ${w}<div class="small faint">${lastTxt}</div><div class="sets">${sets}</div>${status}</div>`;
+}
+/* countdown for timed sets */
+const READY=3;
+function ctText(){const c=S.ct;if(!c)return '';const now=Date.now();
+  if(now<c.go) return `<small>Get ready</small>${Math.ceil((c.go-now)/1000)}`;
+  return `<small>Hold it!</small>${Math.max(0,Math.ceil((c.go+c.target*1000-now)/1000))}s`}
+function ctStart(bi,ii,k){const it=D.active.blocks[bi].items[ii];S.ct={b:bi,i:ii,k,target:it.target,go:Date.now()+READY*1000,last:null};unlockAudio();render()}
+function ctTick(){
+  const c=S.ct;if(!c)return;const now=Date.now();let sec;
+  if(now<c.go) sec='r'+Math.ceil((c.go-now)/1000);
+  else{const left=Math.ceil((c.go+c.target*1000-now)/1000);if(left<=0) return ctFinish(true);sec='h'+left}
+  if(sec!==c.last){
+    if(c.last!==null){if(sec[0]==='r')beep('tick');else if(c.last[0]==='r'){beep('go');buzz(60)}else if(+sec.slice(1)<=3)beep('tick')}
+    c.last=sec;
+  }
+  const el=$('#ctv');if(el)el.innerHTML=ctText();
+}
+function ctFinish(full){
+  const c=S.ct;S.ct=null;if(!c||!D.active){render();return}
+  const b=D.active.blocks[c.b],it=b&&b.items[c.i];if(!it||c.k>=b.sets){render();return}
+  const now=Date.now();
+  if(!full&&now<c.go){render();return}
+  const v=full?c.target:Math.max(0,Math.floor((now-c.go)/1000));
+  it.reps[c.k]=v;
+  if(full){beep('up');buzz([150,80,150]);toast(`✅ ${fmtT(v)} done!`)}else toast(`Logged ${fmtT(v)}. You can change it if it's off.`);
+  save();render();
 }
 const ordinal=n=>n+(['th','st','nd','rd'][(n%100-20)%10]||['th','st','nd','rd'][n%100]||'th');
 function tick(){
   const a=D.active;if(!a) return;const ms=Date.now()-new Date(a.start),lim=D.settings.minutes*6e4;
   const c=$('#clock');if(c)c.textContent=mmss(ms);
   const tb=$('#tbar');if(tb){tb.firstElementChild.style.width=Math.min(100,ms/lim*100)+'%';tb.classList.toggle('over',ms>lim)}
+  ctTick();
   const rf=$('#restfab');if(rf&&S.rest){const left=S.rest-Date.now();
     if(left<=0){S.rest=null;rf.className='restfab';rf.textContent='⏱ Rest';beep('rest');buzz([200,100,200]);toast('Rest over. Next set! 💪')}
     else rf.textContent='⏱ '+Math.ceil(left/1000)+'s'}
@@ -597,17 +688,14 @@ async function finishWorkout(){
   if(n===0){const v=await ask('Nothing logged yet','Finish anyway, or discard this workout?',[['Keep going','keep','volt'],['Discard it','discard','danger']]);
     if(v==='discard'){D.active=null;save();location.hash='#home'}return}
   const before=achievements();
-  s.levelUps=[];
+  S.ct=null;s.levelUps=[];
   for(const [b,it] of entries(s)){
     const ex=D.exercises[it.exId];const q=qualifies(it,b.sets,ex);
-    if(q){
-      const to=Math.round((it.weight+q.inc)*100)/100;
-      const yes=await levelUpPrompt(it,b,q,to);
-      if(yes) s.levelUps.push({exId:it.exId,name:it.name,from:it.weight,to});
-    }
+    if(q&&await levelUpPrompt(it,b,q)) s.levelUps.push(luRecord(it,q));
   }
-  for(const [,it] of entries(s)){const ex=D.exercises[it.exId];if(!ex||it.type!=='weight'||it.weight==null)continue;
-    const u=s.levelUps.find(x=>x.exId===it.exId);ex.weight=u?u.to:it.weight}
+  for(const [,it] of entries(s)){const ex=D.exercises[it.exId];if(!ex)continue;const u=s.levelUps.find(x=>x.exId===it.exId);
+    if(it.type==='weight'&&it.weight!=null) ex.weight=u?u.to:it.weight;
+    if(it.type==='time'&&it.target){ex.target=u?u.toT:it.target;ex.resLevel=u?u.toR:(it.resLevel||0)}}
   s.end=new Date().toISOString();s.note=($('#snote')||{}).value??s.note;
   D.sessions.push(s);D.active=null;save();S.rest=null;
   const after=achievements();
@@ -623,17 +711,23 @@ async function finishWorkout(){
      ${funFact(vol)?`<p style="font-weight:600">${funFact(vol)}</p>`:''}
      ${wk===t?`<p>🎯 <b>Weekly goal hit!</b> ${streak()>1?`That's a ${streak()}-week streak 🔥`:''}</p>`:''}
      ${lvA.L>lvB.L?`<p>⭐ <b>Level ${lvA.L}: ${esc(lvA.title)}!</b></p>`:''}
-     ${s.levelUps.length?`<p>📈 Moving up: ${s.levelUps.map(u=>`${esc(u.name)} to <b class="up">${fmtKg(u.to)} kg</b>`).join(', ')}</p>`:''}
+     ${s.levelUps.length?`<p>📈 Moving up: ${s.levelUps.map(u=>`${esc(u.name)} to <b class="up">${esc(luTo(u))}</b>`).join(', ')}</p>`:''}
      ${newB.length?`<div class="lbl" style="margin-top:14px">New badges</div><div class="badges">${newB.map(b=>badgeHtml(b)).join('')}</div>`:''}`,[['Nice one 🙌','ok','volt']]);
   location.hash='#home';render();
 }
-function levelUpPrompt(it,b,q,to){
+function levelUpPrompt(it,b,q){
+  const ex=D.exercises[it.exId],isT=it.type==='time';
+  const did=it.reps.slice(0,b.sets).map(r=>r==null?'–':isT?fmtT(r):r).join(' · ');
+  const at=isT?tLabel(it.target,it.resLabel):fmtKg(it.weight)+' kg';
+  let big,sub,yes;
+  if(q.kind==='weight'){big=`<div class="bigup">${fmtKg(it.weight)} <span class="arr">→</span> ${fmtKg(q.to)}<span style="font-size:24px"> kg</span></div>`;sub=`Next time starts at ${fmtKg(q.to)} kg and your rep count starts fresh.`;yes=`Move up to ${fmtKg(q.to)} kg 🚀`}
+  else if(!q.res){big=`<div class="bigup">${fmtT(it.target)} <span class="arr">→</span> ${fmtT(q.toT)}</div>`;sub=`Next time your timer is set to ${fmtT(q.toT)}${it.resLabel?' with '+esc(it.resLabel):''}.`;yes=`Go for ${fmtT(q.toT)} 🚀`}
+  else{const L=resLevels(ex);big=`<div class="bigup" style="font-size:36px">${esc(L[q.toR])}</div>`;sub=`You've nailed ${fmtT(it.target)}${it.resLabel?' with '+esc(it.resLabel):''}. Next time it's still ${fmtT(q.toT)}, but with ${esc(L[q.toR])}.`;yes=`Add it 💪`}
   return new Promise(res=>{
-    openSheet(`<div style="text-align:center"><div style="font-size:50px">🔥</div><h2>Time to move up?</h2>
-      <p class="muted" style="margin:0">${esc(it.name)}: you did <b style="color:var(--ink)">${it.reps.slice(0,b.sets).map(r=>r??'–').join(' · ')}</b> at ${fmtKg(it.weight)} kg, so ${q.why}.</p>
-      <div class="bigup">${fmtKg(it.weight)} <span class="arr">→</span> ${fmtKg(to)}<span style="font-size:24px"> kg</span></div>
-      <p class="faint small">Next time starts at ${fmtKg(to)} kg and your rep count starts fresh.</p></div>
-      <div class="btns"><button class="btn volt big" data-m="yes">Move up to ${fmtKg(to)} kg 🚀</button><button class="btn" data-m="no">Stay at ${fmtKg(it.weight)} kg for now</button></div>`,
+    openSheet(`<div style="text-align:center"><div style="font-size:50px">${q.res?'💪':'🔥'}</div><h2>${q.res?'Add resistance?':'Time to move up?'}</h2>
+      <p class="muted" style="margin:0">${esc(it.name)}: you did <b style="color:var(--ink)">${did}</b> at ${esc(at)}, so ${q.why}.</p>
+      ${big}<p class="faint small">${sub}</p></div>
+      <div class="btns"><button class="btn volt big" data-m="yes">${yes}</button><button class="btn" data-m="no">Stay at ${esc(at)} for now</button></div>`,
       v=>{if(v==='yes'){celebrate();beep('up');buzz(80)}res(v==='yes');return true});
   });
 }
@@ -681,7 +775,7 @@ function viewTemplate(id){
        <button class="btn sm danger" data-act="bdel" data-b="${bi}" aria-label="Delete block">🗑</button></div>
      <div class="row" style="margin-top:10px"><span class="grow small muted">${b.ex.length>1?'Rounds':'Sets'}</span><div class="stepper"><button class="step" data-act="bsm" data-b="${bi}">−</button><b style="min-width:26px;text-align:center;font-size:20px">${b.sets}</b><button class="step" data-act="bsp" data-b="${bi}">+</button></div></div>
      ${b.ex.map((eid,ei)=>{const ex=D.exercises[eid];if(!ex)return'';return `<div class="exline"><button class="grow" style="text-align:left" data-act="exedit" data-id="${eid}">
-       <b>${esc(ex.name)}</b><div class="small muted">${ex.type==='weight'?(ex.weight!=null?fmtKg(ex.weight)+' kg':'No weight set'):ex.type==='time'?'Timed':'Bodyweight reps'}${ex.rule?' · custom level-up':''}</div></button>
+       <b>${esc(ex.name)}</b><div class="small muted">${ex.type==='weight'?(ex.weight!=null?fmtKg(ex.weight)+' kg':'No weight set'):ex.type==='time'?esc(tLabel(ex.target??truleOf(ex).start,resLabel(ex,ex.resLevel))):'Bodyweight reps'}${ex.rule||ex.trule?' · custom level-up':''}</div></button>
        <button class="btn sm" data-act="exout" data-b="${bi}" data-e="${ei}" aria-label="Remove from block">✕</button></div>`}).join('')}
      <button class="btn sm" style="margin-top:10px;width:100%" data-act="exadd" data-b="${bi}">+ Add ${b.ex.length?'to superset':'exercise'}</button></div>`).join('')}
    <div class="row" style="gap:10px"><button class="btn volt grow" data-act="badd" data-n="2">+ Superset</button><button class="btn grow" data-act="badd" data-n="1">+ Single exercise</button></div>
@@ -689,15 +783,31 @@ function viewTemplate(id){
    <div class="row" style="gap:10px"><button class="btn grow" data-act="tdup">Duplicate</button><button class="btn danger grow" data-act="tdel">Delete workout</button></div>`;
 }
 function exForm(ex){
-  const r=ex.rule||D.settings.rule;
+  const r=ex.rule||D.settings.rule,tr=ex.trule||D.settings.trule,rt=ex.resType||'none';
   return `<div class="field"><label>Name</label><input id="xname" value="${esc(ex.name)}" placeholder="e.g. Goblet squat"></div>
    <div class="field"><label>Tracked by</label><div class="seg" id="xtype">${[['weight','Weight + reps'],['reps','Reps only'],['time','Time']].map(([k,l])=>`<button type="button" data-t="${k}" class="${ex.type===k?'on':''}">${l}</button>`).join('')}</div></div>
    <div id="xw" style="${ex.type==='weight'?'':'display:none'}">
     <div class="field"><label>Current weight (kg)</label><input id="xweight" type="number" inputmode="decimal" step="0.5" value="${ex.weight??''}"></div>
     <div class="field"><label><input type="checkbox" id="xcustom" style="width:auto;margin-right:6px" ${ex.rule?'checked':''}>Own level-up rule for this exercise</label>
      <div id="xrule" style="${ex.rule?'':'display:none'}">${ruleFields(r,'x')}</div></div></div>
+   <div id="xt" style="${ex.type==='time'?'':'display:none'}">
+    <div class="field"><label>Target time (seconds)</label><input id="xtarget" type="number" inputmode="numeric" value="${ex.target??tr.start}"></div>
+    <div class="field"><label>Resistance to add after ${tr.max}s</label><div class="seg" id="xres">${[['none','None'],['vest','Weighted vest'],['bands','Bands']].map(([k,l])=>`<button type="button" data-r="${k}" class="${rt===k?'on':''}">${l}</button>`).join('')}</div></div>
+    <div class="field" id="xvest" style="${rt==='vest'?'':'display:none'}"><label>How many bags your vest holds</label><input id="xbags" type="number" inputmode="numeric" value="${ex.vestBags||4}"></div>
+    <div class="field" id="xbandsf" style="${rt==='bands'?'':'display:none'}"><label>How many band levels you have</label><input id="xbands" type="number" inputmode="numeric" value="${ex.bandCount||5}"></div>
+    <div class="field" id="xlevelf" style="${rt!=='none'?'':'display:none'}"><label>Where you are now</label><select id="xlevel"></select></div>
+    <div class="field"><label><input type="checkbox" id="xtcustom" style="width:auto;margin-right:6px" ${ex.trule?'checked':''}>Own timed rule for this exercise</label>
+     <div id="xtrule" style="${ex.trule?'':'display:none'}">${truleFields(tr,'x')}</div></div></div>
    <div class="field"><label>Notes (seat height, grip…)</label><input id="xnotes" value="${esc(ex.notes||'')}"></div>`;
 }
+function truleFields(r,p){
+  return `<div class="small" style="display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center">
+    <span>Start at</span><div class="row"><input id="${p}tStart" type="number" inputmode="numeric" value="${r.start}" style="width:76px"> seconds</div>
+    <span>Go up by</span><div class="row"><input id="${p}tStep" type="number" inputmode="numeric" value="${r.step}" style="width:76px"> seconds</div>
+    <span>Up to</span><div class="row"><input id="${p}tMax" type="number" inputmode="numeric" value="${r.max}" style="width:76px"> seconds</div></div>
+    <p class="faint small" style="margin:6px 0 0">Hold the target on every set to go up. Once you hold the top time, add the next level of resistance and keep the same time. You're always asked first.</p>`;
+}
+const readTrule=p=>({start:Math.max(1,Math.round(+$('#'+p+'tStart').value)||30),step:Math.max(1,Math.round(+$('#'+p+'tStep').value)||15),max:Math.max(1,Math.round(+$('#'+p+'tMax').value)||60)});
 function ruleFields(r,p){
   return `<div class="small" style="display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center">
     <span>Every set hits</span><div class="row"><input id="${p}allReps" type="number" inputmode="numeric" value="${r.allReps}" style="width:70px"> reps → +<input id="${p}allInc" type="number" inputmode="decimal" step="0.5" value="${r.allInc}" style="width:70px"> kg</div>
@@ -716,6 +826,8 @@ function editExercise(id,onDone){
       const name=$('#xname').value.trim();if(!name){$('#xname').focus();return false}
       ex.name=name;ex.type=$('#xtype .on').dataset.t;const w=$('#xweight').value;ex.weight=ex.type==='weight'&&w!==''?+w:null;
       ex.rule=ex.type==='weight'&&$('#xcustom').checked?readRule('x'):null;ex.notes=$('#xnotes').value.trim();
+      if(ex.type==='time'){ex.target=Math.max(1,Math.round(+$('#xtarget').value)||30);ex.resType=$('#xres .on').dataset.r;ex.vestBags=Math.max(1,Math.min(20,Math.round(+$('#xbags').value)||4));
+        ex.bandCount=Math.max(1,Math.min(20,Math.round(+$('#xbands').value)||5));ex.resLevel=ex.resType==='none'?0:+($('#xlevel').value||0);ex.trule=$('#xtcustom').checked?readTrule('x'):null}
       D.exercises[ex.id]=ex;save();onDone&&onDone(ex.id);render();return true;
     }
     if(v==='del'){ask('Delete exercise?',`${esc(ex.name)} will be removed from your plan. Past workouts keep their records.`,[['Delete','yes','danger'],['Cancel','no']]).then(a=>{
@@ -723,8 +835,15 @@ function editExercise(id,onDone){
     return true;
   });
   const sheet=$('#modal .sheet');
-  sheet.addEventListener('click',e=>{const b=e.target.closest('#xtype button');if(b){sheet.querySelectorAll('#xtype button').forEach(x=>x.classList.toggle('on',x===b));$('#xw').style.display=b.dataset.t==='weight'?'':'none'}});
-  sheet.addEventListener('change',e=>{if(e.target.id==='xcustom')$('#xrule').style.display=e.target.checked?'':'none'});
+  const fill=()=>{const rt=$('#xres .on').dataset.r,L=resLevels({resType:rt,vestBags:+$('#xbags').value||4,bandCount:+$('#xbands').value||5});
+    const sel=$('#xlevel'),cur=sel.options.length?+sel.value:(ex.resType===rt?ex.resLevel||0:0);
+    sel.innerHTML=L.map((l,i)=>`<option value="${i}" ${i===Math.min(cur,L.length-1)?'selected':''}>${esc(l)}</option>`).join('');
+    $('#xvest').style.display=rt==='vest'?'':'none';$('#xbandsf').style.display=rt==='bands'?'':'none';$('#xlevelf').style.display=rt!=='none'?'':'none'};
+  fill();
+  sheet.addEventListener('click',e=>{const b=e.target.closest('#xtype button');if(b){sheet.querySelectorAll('#xtype button').forEach(x=>x.classList.toggle('on',x===b));$('#xw').style.display=b.dataset.t==='weight'?'':'none';$('#xt').style.display=b.dataset.t==='time'?'':'none'}
+    const r=e.target.closest('#xres button');if(r){sheet.querySelectorAll('#xres button').forEach(x=>x.classList.toggle('on',x===r));$('#xlevel').innerHTML='';fill()}});
+  sheet.addEventListener('input',e=>{if(e.target.id==='xbags'||e.target.id==='xbands')fill()});
+  sheet.addEventListener('change',e=>{if(e.target.id==='xcustom')$('#xrule').style.display=e.target.checked?'':'none';if(e.target.id==='xtcustom')$('#xtrule').style.display=e.target.checked?'':'none'});
 }
 function pickExercise(onPick){
   const all=Object.values(D.exercises).sort((a,b)=>a.name.localeCompare(b.name));
@@ -739,7 +858,7 @@ function viewProgress(){
   const month=ss.filter(s=>new Date(s.start).getMonth()===new Date().getMonth()&&new Date(s.start).getFullYear()===new Date().getFullYear()).length;
   const tiles=`<div class="tiles"><div class="tile"><span class="muted small">Workouts</span><b>${A.count}</b></div>
     <div class="tile"><span class="muted small">This month</span><b>${month}</b></div>
-    <div class="tile"><span class="muted small">Weight jumps</span><b>${A.ups}</b></div>
+    <div class="tile"><span class="muted small">Level-ups</span><b>${A.ups}</b></div>
     <div class="tile"><span class="muted small">Total lifted</span><b>${A.vol>=10000?(A.vol/1000).toFixed(1)+'t':fmtNum(A.vol)+' kg'}</b></div></div>`;
   // weekly bars
   const c=weekCounts(),wks=[];let k=weekStart(new Date());
@@ -748,42 +867,50 @@ function viewProgress(){
      <p class="faint small" style="margin:6px 0 0"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--volt)"></span> goal hit · dashed line = goal of ${D.settings.perWeek}</p></div>`;
   const exs=Object.values(D.exercises).filter(e=>ss.some(s=>[...entries(s)].some(([,it])=>it.exId===e.id)));
   const exH=exs.length?`<div class="card"><div class="lbl">Exercises</div><div class="list">${exs.map(e=>{
-      const n=e.type==='weight'&&e.weight!=null?sessionsAtWeight(e.id,e.weight):0;
+      const [sub,big]=exSummary(e);
       return `<a class="li" href="#progress/${e.id}" style="color:inherit;text-decoration:none"><div class="grow"><b>${esc(e.name)}</b>
-       <div class="small muted">${e.type==='weight'?(n?`${n} session${n!==1?'s':''} at this weight`:'Fresh start at this weight ✨'):e.type==='time'?'Timed':'Reps'}</div></div>
-       <b style="font-family:var(--display);font-size:20px">${e.type==='weight'&&e.weight!=null?fmtKg(e.weight)+' kg':bestOf(e.id)}</b><span class="muted">›</span></a>`}).join('')}</div></div>`
+       <div class="small muted">${esc(sub)}</div></div>
+       <b style="font-family:var(--display);font-size:20px">${big}</b><span class="muted">›</span></a>`}).join('')}</div></div>`
     :`<div class="card empty"><div class="e">📈</div><p>Finish a workout to start seeing progress.</p></div>`;
   const badges=`<div class="card"><div class="lbl">Badges · ${Object.keys(A.earned).length} of ${BADGES.length}</div><div class="badges">${BADGES.map(b=>badgeHtml(b,A.earned[b.id])).join('')}</div></div>`;
   return topbar('Progress')+tiles+weekly+exH+badges;
 }
 function badgeHtml(b,date){const on=date!==undefined?!!date:true;return `<div class="badge ${on?'':'off'}"><div class="e">${b.e}</div><b>${esc(b.n)}</b><span>${date?fmtD(date):esc(b.d)}</span></div>`}
+function exSummary(e){
+  const sess=(n,w)=>n?`${n} session${n!==1?'s':''} at this ${w}`:`Fresh start at this ${w} ✨`;
+  if(e.type==='weight') return [sess(e.weight!=null?sessionsAtLevel(e.id,'w'+e.weight):0,'weight'),e.weight!=null?fmtKg(e.weight)+' kg':'–'];
+  if(e.type==='time'){const t=e.target??truleOf(e).start,lv=e.resLevel||0,rl=resLabel(e,lv);return [(rl?rl+' · ':'')+sess(sessionsAtLevel(e.id,'t'+t+'r'+lv),'level'),fmtT(t)]}
+  return ['Reps',bestOf(e.id)];
+}
 function bestOf(exId){let best=0,unit='';for(const s of finished())for(const [,it] of entries(s))if(it.exId===exId){unit=it.type==='time'?'s':' reps';for(const r of it.reps)if(r>best)best=r}return best?best+unit:'–'}
 function viewExercise(id){
   const ex=D.exercises[id];if(!ex) return topbar('Progress')+'<p>Not found</p>';
-  const hist=[];for(const s of finished())for(const [b,it] of entries(s))if(it.exId===id)hist.push({s,b,it});
+  const isT=ex.type==='time',hist=[];for(const s of finished())for(const [b,it] of entries(s))if(it.exId===id)hist.push({s,b,it});
   let chart='';
   if(ex.type==='weight'){
     const pts=hist.filter(h=>h.it.weight!=null).map(h=>({x:new Date(h.s.start),y:h.it.weight,tip:`${fmtD(h.s.start)} · ${fmtKg(h.it.weight)} kg · ${h.it.reps.map(r=>r??'–').join('·')}`}));
     chart=pts.length?`<div class="card"><div class="lbl">Weight over time</div>${lineChart(pts,'kg')}</div>`:'';
   }else{
-    const pts=hist.map(h=>({x:new Date(h.s.start),y:Math.max(0,...h.it.reps.map(r=>r||0)),tip:`${fmtD(h.s.start)} · best ${Math.max(0,...h.it.reps.map(r=>r||0))}${ex.type==='time'?'s':' reps'}`}));
-    chart=pts.length?`<div class="card"><div class="lbl">Best set over time</div>${lineChart(pts,ex.type==='time'?'s':'reps')}</div>`:'';
+    const pts=hist.map(h=>{const b=Math.max(0,...h.it.reps.map(r=>r||0));return {x:new Date(h.s.start),y:b,tip:`${fmtD(h.s.start)} · best ${isT?fmtT(b):b+' reps'}${isT&&h.it.resLabel?' · '+h.it.resLabel:''}`}});
+    chart=pts.length?`<div class="card"><div class="lbl">${isT?'Best hold':'Best set'} over time</div>${lineChart(pts,isT?'s':'reps')}</div>`:'';
   }
-  // ladder: group consecutive by weight
   let ladder='';
-  if(ex.type==='weight'){
-    const rungs=[];for(const h of hist){const L=rungs[rungs.length-1];if(L&&L.w===h.it.weight)L.items.push(h);else rungs.push({w:h.it.weight,items:[h]})}
-    ladder=`<div class="card ladder"><div class="lbl">Weight ladder</div>${rungs.reverse().map((r,i)=>{
+  if(ex.type==='weight'||isT){
+    const rungs=[];for(const h of hist){const k=levelKey(h.it),L=rungs[rungs.length-1];if(L&&L.k===k)L.items.push(h);else rungs.push({k,it:h.it,items:[h]})}
+    ladder=`<div class="card ladder"><div class="lbl">${isT?'Level ladder':'Weight ladder'}</div>${rungs.reverse().map((r,i)=>{
       const upped=r.items.some(h=>(h.s.levelUps||[]).some(u=>u.exId===id));
-      return `<div class="rung"><span class="w">${fmtKg(r.w)} kg</span><div class="grow small">${r.items.map(h=>`<span style="white-space:nowrap">${h.it.reps.map(x=>x??'–').join('·')}</span>`).join('<span class="faint"> → </span>')}
+      const name=isT?esc(tLabel(r.it.target,r.it.resLabel)):fmtKg(r.it.weight)+' kg';
+      return `<div class="rung"><span class="w" ${isT?'style="font-size:16px;max-width:42%"':''}>${name}</span><div class="grow small">${r.items.map(h=>`<span style="white-space:nowrap">${h.it.reps.map(x=>x==null?'–':x+(isT?'s':'')).join('·')}</span>`).join('<span class="faint"> → </span>')}
        ${upped?' <span class="up">⬆</span>':''}<div class="faint">${r.items.length} session${r.items.length!==1?'s':''}${i===0&&!upped?' · current':''}</div></div></div>`}).join('')}</div>`;
   }else{
-    ladder=`<div class="card"><div class="lbl">History</div><div class="list">${hist.slice().reverse().map(h=>`<div class="li"><div class="grow">${fmtD(h.s.start)}</div><b>${h.it.reps.map(x=>x??'–').join(' · ')}${ex.type==='time'?' s':''}</b></div>`).join('')}</div></div>`;
+    ladder=`<div class="card"><div class="lbl">History</div><div class="list">${hist.slice().reverse().map(h=>`<div class="li"><div class="grow">${fmtD(h.s.start)}</div><b>${h.it.reps.map(x=>x??'–').join(' · ')}</b></div>`).join('')}</div></div>`;
   }
+  const head=ex.type==='weight'?`Now ${fmtKg(ex.weight)} kg · level up at ${ruleText(ruleOf(ex))}`:isT?`Now ${esc(tLabel(ex.target??truleOf(ex).start,resLabel(ex,ex.resLevel)))} · ${truleText(truleOf(ex))}`:'';
   return `<div class="top"><a class="iconbtn" href="#progress">←</a><div class="grow"><h1 style="font-size:24px">${esc(ex.name)}</h1>
-    <div class="muted small">${ex.type==='weight'?`Now ${fmtKg(ex.weight)} kg · level up at ${ruleText(ruleOf(ex))}`:''}</div></div>
+    <div class="muted small">${head}</div></div>
     <button class="btn sm" data-act="exedit" data-id="${id}">Edit</button></div>`+chart+ladder;
 }
+const truleText=r=>`+${r.step}s each time up to ${r.max}s, then more resistance at ${r.max}s`;
 const ruleText=r=>[r.allReps>0?`${r.allReps} on every set (+${fmtKg(r.allInc)})`:'',r.anyReps>0?`${r.anyReps} in any set (+${fmtKg(r.anyInc)})`:''].filter(Boolean).join(' or ')||'never';
 
 /* ---------- charts ---------- */
@@ -848,6 +975,9 @@ function viewSettings(){
    <div class="card"><div class="lbl">When to move up a weight</div>${ruleFields(st.rule,'g')}
      <button class="btn sm volt" style="margin-top:12px" data-act="saverule">Save rule</button>
      <p class="faint small" style="margin:8px 0 0">Applies to every weighted exercise unless it has its own rule. After each workout you'll be asked before anything changes.</p></div>
+   <div class="card"><div class="lbl">Timed exercises</div>${truleFields(st.trule,'g')}
+     <button class="btn sm volt" style="margin-top:12px" data-act="savetrule">Save timed rule</button>
+     <p class="faint small" style="margin:8px 0 0">Choose a weighted vest or bands for each timed exercise in Plan.</p></div>
    <div class="card"><div class="lbl">Your data</div><div class="btns" style="margin-top:0">
      <button class="btn" data-act="backup">⬇️ Download backup</button>
      <label class="btn" style="cursor:pointer">⬆️ Restore backup<input type="file" accept=".json,application/json" id="restore" hidden></label></div></div>
@@ -868,9 +998,10 @@ $('#modal').addEventListener('click',async e=>{
 });
 function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),2400)}
 let AC=null;
-function beep(kind){if(!D.settings.sound)return;try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const notes=kind==='up'?[523,659,784,1047]:[880,880];
+function beep(kind){if(!D.settings.sound)return;try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const notes=kind==='up'?[523,659,784,1047]:kind==='tick'?[740]:kind==='go'?[988,1319]:[880,880];
   notes.forEach((f,i)=>{const o=AC.createOscillator(),g=AC.createGain();o.type='triangle';o.frequency.value=f;o.connect(g);g.connect(AC.destination);const t=AC.currentTime+i*.12;
     g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.25,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.25);o.start(t);o.stop(t+.3)})}catch(e){}}
+function unlockAudio(){try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();AC.resume()}catch(e){}}
 function buzz(p){if(D.settings.sound&&navigator.vibrate)try{navigator.vibrate(p)}catch(e){}}
 function celebrate(){
   const cv=$('#confetti'),ctx=cv.getContext('2d');cv.width=innerWidth*devicePixelRatio;cv.height=innerHeight*devicePixelRatio;ctx.scale(devicePixelRatio,devicePixelRatio);
@@ -885,7 +1016,7 @@ document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-act]');if(!el||el.closest('#modal')) return;
   const a=el.dataset.act,R=route();
   const bi=+el.dataset.b,ii=+el.dataset.i,k=+el.dataset.k;
-  const s=['wm','wp','rm','rp','setm','setp'].includes(a)?curSess():null;
+  const s=['wm','wp','rm','rp','setm','setp','tm','tp'].includes(a)?curSess():null;
   const tpl=R.v==='plan'&&R.id?D.templates.find(t=>t.id===R.id):null;
   switch(a){
     case 'signin':case 'signup':case 'forgot':return authAct(a);
@@ -897,19 +1028,23 @@ document.addEventListener('click',async e=>{
       if(v==='go'){location.hash='#session';return}if(v!=='new')return;D.active=null}return startWorkout(el.dataset.id);
     case 'wm':case 'wp':{const it=s.blocks[bi].items[ii];const ex=D.exercises[it.exId];const st=ex?ruleOf(ex).allInc||1:1;
       it.weight=it.weight==null?(a==='wp'?(lastEntry(it.exId)||{it:{}}).it.weight||st:0):Math.max(0,Math.round((it.weight+(a==='wp'?st:-st))*100)/100);buzz(8);break}
+    case 'tm':case 'tp':{const it=s.blocks[bi].items[ii];it.target=Math.max(5,(it.target||30)+(a==='tp'?5:-5));buzz(8);break}
     case 'rm':case 'rp':{const it=s.blocks[bi].items[ii];const step=it.type==='time'?5:1;let v=it.reps[k];
-      if(v==null){if(a==='rm')break;const l=lastEntry(it.exId,s.id);v=l&&l.it.reps[k]!=null?l.it.reps[k]:(it.type==='time'?30:8)}
+      if(v==null){if(a==='rm')break;const l=lastEntry(it.exId,s.id);v=l&&l.it.reps[k]!=null?l.it.reps[k]:(it.type==='time'?(it.target||30):8)}
       else v=Math.max(0,v+(a==='rp'?step:-step));
       const wasQ=!!qualifies(it,s.blocks[bi].sets,D.exercises[it.exId]);it.reps[k]=v;buzz(8);
       if(!wasQ&&qualifies(it,s.blocks[bi].sets,D.exercises[it.exId])&&R.v==='session'){beep('up');toast('🔥 Level-up ready on '+it.name+'!')}break}
     case 'setp':case 'setm':{const b=s.blocks[bi];b.sets=clampSets(b.sets+(a==='setp'?1:-1));for(const it of b.items){while(it.reps.length<b.sets)it.reps.push(null);it.reps.length=b.sets}break}
     case 'finish':if(D.active)D.active.note=$('#snote').value;return finishWorkout();
-    case 'discard':{const v=await ask('Discard workout?','Nothing from this workout will be saved.',[['Discard','yes','danger'],['Keep going','no','volt']]);if(v==='yes'){D.active=null;S.rest=null;save();location.hash='#home'}return}
+    case 'discard':{const v=await ask('Discard workout?','Nothing from this workout will be saved.',[['Discard','yes','danger'],['Keep going','no','volt']]);if(v==='yes'){D.active=null;S.rest=null;S.ct=null;save();location.hash='#home'}return}
     case 'delsess':{const v=await ask('Delete this workout?','It will be removed from your history and stats. Weights you moved up to stay as they are.',[['Delete','yes','danger'],['Cancel','no']]);
       if(v==='yes'){D.sessions=D.sessions.filter(x=>x.id!==R.id);save();location.hash='#history'}return}
     case 'rest':if(S.rest){S.rest=null;el.className='restfab';el.textContent='⏱ Rest '+D.settings.restSec+'s'}else{S.rest=Date.now()+D.settings.restSec*1000;el.className='restfab running';tick();try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();AC.resume()}catch(e){}}return;
     case 'pwm':case 'pwp':D.settings.perWeek=Math.max(1,Math.min(7,D.settings.perWeek+(a==='pwp'?1:-1)));break;
     case 'saverule':D.settings.rule=readRule('g');save();toast('Rule saved');return;
+    case 'savetrule':D.settings.trule=readTrule('g');save();toast('Timed rule saved');return;
+    case 'ctgo':if(S.ct)ctFinish(false);return ctStart(bi,ii,k);
+    case 'ctstop':return ctFinish(false);
     case 'backup':{const blob=new Blob([JSON.stringify(D,null,1)],{type:'application/json'});const u=URL.createObjectURL(blob);const l=document.createElement('a');l.href=u;l.download='repstack-backup-'+new Date().toLocaleDateString('en-CA')+'.json';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);return}
     case 'tnew':{const t={id:uid(),name:'New workout',emoji:'🔥',blocks:[{id:uid(),sets:2,ex:[]}]};D.templates.push(t);save();location.hash='#plan/'+t.id;return}
     case 'tup':case 'tdn':{const T=D.templates,i=T.findIndex(t=>t.id===el.dataset.id),j=i+(a==='tup'?-1:1);if(j<0||j>=T.length)return;[T[i],T[j]]=[T[j],T[i]];break}
@@ -936,6 +1071,8 @@ document.addEventListener('change',e=>{
     D=migrate(d);save();toast('Backup restored');render()});return}
   if(el.dataset.inp){const s=curSess();if(!s)return;const it=s.blocks[+el.dataset.b].items[+el.dataset.i];const raw=el.value.trim();
     if(el.dataset.inp==='w') it.weight=raw===''?null:Math.max(0,+raw);
+    else if(el.dataset.inp==='t'){if(raw!=='')it.target=Math.max(1,Math.round(+raw))}
+    else if(el.dataset.inp==='res'){it.resLevel=+el.value;it.resLabel=resLabel(D.exercises[it.exId],it.resLevel)}
     else it.reps[+el.dataset.k]=raw===''?null:Math.max(0,Math.round(+raw));
     save();render();return}
   if(el.id==='snote'){const s=curSess();if(s){s.note=el.value;save()}return}
