@@ -339,15 +339,19 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 const clean=v=>String(v||'').trim().replace(/^['"]|['"]$/g,'').replace(/\/+$/,'');
 function cfg(){const c=window.REPSTACK_CONFIG||{};const url=clean(c.SUPABASE_URL),key=clean(c.SUPABASE_KEY);
   return {url,key,ok:!!(url&&key&&!/YOUR[-_]/i.test(url+key)&&/^https:\/\//.test(url))}}
+function loadScript(src){return new Promise(res=>{const t=document.createElement('script');t.src=src;t.onload=()=>res(true);t.onerror=()=>res(false);document.head.appendChild(t)})}
 async function boot(){
   const c=cfg();
-  if(c.ok&&window.supabase){
-    try{
+  if(c.ok){
+    if(!window.supabase) await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js');
+    if(!window.supabase){S.bootErr='The Supabase library didn\'t load. Check the vendor folder (with supabase.js inside) was uploaded to Netlify alongside index.html.';}
+    else try{
       S.sb=window.supabase.createClient(c.url,c.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
       S.sb.auth.onAuthStateChange((ev)=>{if(ev==='PASSWORD_RECOVERY')setTimeout(recoveryPrompt,300)});
-      const {data}=await S.sb.auth.getSession();
+      const {data,error}=await S.sb.auth.getSession();
+      if(error) console.warn(error);
       if(data&&data.session) return startCloud(data.session.user);
-    }catch(e){console.error(e)}
+    }catch(e){console.error(e);S.sb=null;S.bootErr='Supabase wouldn\'t start with the values in config.js:\n'+(e.message||e)+'\n\nCheck SUPABASE_URL looks like https://abcdefgh.supabase.co and SUPABASE_KEY is your publishable key.'}
   }
   if(localStorage.getItem('repstack:mode')==='demo') return startDemo();
   showAuth();
@@ -373,6 +377,10 @@ function startDemo(){
 }
 function showAuth(msg){
   const c=cfg();S.mode=null;
+  if(c.ok&&!S.sb){msg=[S.bootErr||'Supabase isn\'t ready.',msg].filter(Boolean).join('\n\n');
+    $('#app').innerHTML=`<div class="auth"><div class="logo"><i><b></b><b></b><b></b></i>Repstack</div>
+     <div class="card"><b>Can't connect to Supabase</b><div class="err">${esc(msg)}</div></div>
+     <button class="btn ghost" style="width:100%" data-act="demo">👀 Try it with sample data</button></div>`;return}
   $('#app').innerHTML=`<div class="auth">
    <div class="logo"><i><b></b><b></b><b></b></i>Repstack</div>
    <p class="muted" style="margin:0 0 26px">Supersets, steady weight jumps and a bit of fun.</p>
@@ -388,6 +396,7 @@ function showAuth(msg){
    <p class="faint small" style="text-align:center">Sample data stays on this device only.</p></div>`;
 }
 async function authAct(kind){
+  if(!S.sb) return showAuth();
   const em=$('#em').value.trim(),pw=$('#pw').value,er=$('#autherr');er.style.color='';er.textContent='';
   if(!em) return er.textContent='Enter your email.';
   try{
@@ -878,7 +887,7 @@ document.addEventListener('click',async e=>{
     case 'demo':return startDemo();
     case 'leaveDemo':{const v=await ask('Leave sample data?','The sample workouts on this device will be cleared.',[['Leave','yes','volt'],['Stay','no']]);
       if(v==='yes'){localStorage.removeItem('repstack:demo');localStorage.removeItem('repstack:mode');D=null;location.hash='';showAuth()}return}
-    case 'signout':await flush();await S.sb.auth.signOut();D=null;location.hash='';return showAuth();
+    case 'signout':await flush();if(S.sb)await S.sb.auth.signOut();D=null;location.hash='';return showAuth();
     case 'start':if(D.active){const v=await ask('Workout in progress','You already have a workout going. Carry on with it?',[['Carry on','go','volt'],['Discard it and start fresh','new','danger']]);
       if(v==='go'){location.hash='#session';return}if(v!=='new')return;D.active=null}return startWorkout(el.dataset.id);
     case 'wm':case 'wp':{const it=s.blocks[bi].items[ii];const ex=D.exercises[it.exId];const st=ex?ruleOf(ex).allInc||1:1;
