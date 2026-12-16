@@ -35,7 +35,7 @@ input[type=number]{-moz-appearance:textfield}
 input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 h1,h2,h3{font-family:var(--display);margin:0;letter-spacing:-.02em;line-height:1.1}
 a{color:var(--volt-txt)}
-.wrap{max-width:620px;margin:0 auto;padding:calc(16px + var(--safe-t)) 16px calc(110px + var(--safe-b))}
+.wrap{max-width:620px;margin:0 auto;padding:calc(16px + var(--safe-t)) 16px calc(120px + var(--safe-b) + var(--lift))}
 .top{display:flex;align-items:center;gap:10px;margin-bottom:18px}
 .logo{font-family:var(--display);font-weight:800;font-size:26px;letter-spacing:-.03em;margin-right:auto;display:flex;align-items:center;gap:8px}
 .logo i{display:inline-flex;flex-direction:column;gap:2px;font-style:normal}
@@ -71,8 +71,9 @@ a{color:var(--volt-txt)}
 .li:first-child{border-top:0}
 .li .em{font-size:26px;width:40px;height:40px;display:grid;place-items:center;background:var(--card2);border-radius:12px;flex:none}
 .up{color:var(--volt-txt);font-weight:700}
-nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--navbg);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 8px calc(6px + var(--safe-b))}
-nav.tabs .in{max-width:620px;margin:0 auto;display:flex}
+body{--lift:0px}body.lift{--lift:58px}
+nav.tabs{position:fixed;left:12px;right:12px;bottom:calc(10px + var(--safe-b) + var(--lift));z-index:20;max-width:596px;margin:0 auto;background:var(--navbg);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:22px;padding:4px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+nav.tabs .in{display:flex}
 nav.tabs a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0;color:var(--faint);text-decoration:none;font-size:12px;font-weight:600;border-radius:12px}
 nav.tabs a span{font-size:21px;filter:grayscale(1);opacity:.7}
 nav.tabs a.on{color:var(--ink)}
@@ -108,7 +109,7 @@ nav.tabs a.on span{filter:none;opacity:1}
 .pill.ready{background:var(--volt);color:var(--volt-ink);animation:pop .4s}
 .pill.hint{background:var(--card2);color:var(--mute);font-weight:600}
 @keyframes pop{0%{transform:scale(.8)}60%{transform:scale(1.06)}100%{transform:scale(1)}}
-.restfab{position:fixed;right:16px;bottom:calc(84px + var(--safe-b));z-index:18;background:var(--sky);color:var(--sky-ink);font-weight:800;border-radius:999px;padding:14px 18px;box-shadow:0 8px 28px rgba(0,0,0,.45);font-family:var(--display);font-size:17px}
+.restfab{position:fixed;right:16px;bottom:calc(92px + var(--safe-b) + var(--lift));z-index:18;background:var(--sky);color:var(--sky-ink);font-weight:800;border-radius:999px;padding:14px 18px;box-shadow:0 8px 28px rgba(0,0,0,.45);font-family:var(--display);font-size:17px}
 .restfab.running{background:var(--coral);color:var(--coral-ink)}
 /* modal */
 .modal{position:fixed;inset:0;z-index:50;background:rgba(5,7,12,.6);display:flex;align-items:flex-end;justify-content:center;animation:fade .2s}
@@ -152,7 +153,7 @@ svg.chart{width:100%;height:auto;display:block;touch-action:pan-y}
 .emojis{display:flex;flex-wrap:wrap;gap:6px}
 .emojis button{font-size:24px;width:44px;height:44px;border-radius:12px;background:var(--card2);border:1.5px solid var(--line)}
 .emojis button.on{border-color:var(--volt)}
-.toast{position:fixed;left:50%;bottom:calc(96px + var(--safe-b));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-weight:700;z-index:60;animation:rise .2s;max-width:90vw;text-align:center}
+.toast{position:fixed;left:50%;bottom:calc(100px + var(--safe-b) + var(--lift));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-weight:700;z-index:60;animation:rise .2s;max-width:90vw;text-align:center}
 #confetti{position:fixed;inset:0;pointer-events:none;z-index:70}
 .empty{text-align:center;padding:30px 10px;color:var(--mute)}
 .empty .e{font-size:44px}
@@ -186,7 +187,7 @@ let D=null;               // all user data
 const S={mode:null,user:null,sb:null,dirty:false,saving:false,status:'saved',timer:null,rest:null,wake:null};
 
 function blank(){
-  return {v:1,updated:0,settings:{perWeek:3,weekStart:1,minutes:30,restSec:60,sound:true,rule:{allReps:8,allInc:1,anyReps:12,anyInc:2}},
+  return {v:1,updated:0,settings:{perWeek:3,weekStart:1,minutes:30,restSec:60,sound:true,rule:{allReps:8,allInc:1,anyReps:12,anyInc:2},badgeRoom:true},
     exercises:{},templates:[],sessions:[],active:null};
 }
 function addEx(d,name,type,weight=null){const id=uid();d.exercises[id]={id,name,type,weight,rule:null,notes:''};return id}
@@ -459,6 +460,7 @@ function nav(v){const R=route().v;const on=x=>x===R||(x==='home'&&(R==='session'
 function render(){
   if(!D) return;
   const R=route();let html='';
+  document.body.classList.toggle('lift',D.settings.badgeRoom!==false);
   clearInterval(S.timer);
   if(R.v==='session'&&!D.active){location.hash='#home';return}
   switch(R.v){
@@ -841,7 +843,8 @@ function viewSettings(){
     <div class="field"><label>Workout length (minutes)</label><input type="number" inputmode="numeric" data-sinp="minutes" value="${st.minutes}"></div>
     <div class="field"><label>Rest timer (seconds)</label><input type="number" inputmode="numeric" data-sinp="restSec" value="${st.restSec}"></div>
     <div class="field"><label>Week starts on</label><select data-sinp="weekStart"><option value="1" ${st.weekStart==1?'selected':''}>Monday</option><option value="0" ${st.weekStart==0?'selected':''}>Sunday</option></select></div>
-    <div class="field" style="margin:0"><label><input type="checkbox" data-sinp="sound" style="width:auto;margin-right:6px" ${st.sound?'checked':''}>Sounds &amp; vibration</label></div></div>
+    <div class="field"><label><input type="checkbox" data-sinp="sound" style="width:auto;margin-right:6px" ${st.sound?'checked':''}>Sounds &amp; vibration</label></div>
+    <div class="field" style="margin:0"><label><input type="checkbox" data-sinp="badgeRoom" style="width:auto;margin-right:6px" ${st.badgeRoom!==false?'checked':''}>Leave room for the Netlify badge</label><div class="faint small">Raises the menu so the badge in the corner doesn't cover it.</div></div></div>
    <div class="card"><div class="lbl">When to move up a weight</div>${ruleFields(st.rule,'g')}
      <button class="btn sm volt" style="margin-top:12px" data-act="saverule">Save rule</button>
      <p class="faint small" style="margin:8px 0 0">Applies to every weighted exercise unless it has its own rule. After each workout you'll be asked before anything changes.</p></div>
@@ -939,7 +942,7 @@ document.addEventListener('change',e=>{
   if(el.id==='sdate'){const s=curSess();if(s&&el.value){const [y,m,d]=el.value.split('-').map(Number);for(const key of ['start','end']){const x=new Date(s[key]);x.setFullYear(y,m-1,d);s[key]=x.toISOString()}save();render()}return}
   if(el.dataset.tinp){const t=D.templates.find(x=>x.id===route().id);if(t){t.name=el.value.trim()||t.name;save()}return}
   if(el.dataset.sinp){const k=el.dataset.sinp,st=D.settings;
-    if(k==='sound')st.sound=el.checked;else if(k==='weekStart')st.weekStart=+el.value;
+    if(k==='sound')st.sound=el.checked;else if(k==='badgeRoom')st.badgeRoom=el.checked;else if(k==='weekStart')st.weekStart=+el.value;
     else{const n=Math.round(+el.value);if(n>0)st[k]=k==='perWeek'?Math.min(7,n):n}
     save();render();return}
 });
